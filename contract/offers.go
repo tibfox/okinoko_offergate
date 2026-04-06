@@ -5,6 +5,36 @@ import (
 	"strconv"
 )
 
+//export init
+func init_contract(payload *string) *string {
+	payloadStr := unwrapPayload(payload, "init payload missing")
+
+	existingPtr := sdk.StateGetObject("initialized")
+	if existingPtr != nil && *existingPtr == "1" {
+		sdk.Abort("contract already initialized")
+	}
+
+	name := payloadStr
+	if name == "" {
+		sdk.Abort("name is required")
+	}
+	if len(name) > 100 {
+		sdk.Abort("name must be 100 characters or less")
+	}
+	if containsControlChars(name) {
+		sdk.Abort("name cannot contain control characters")
+	}
+
+	sdk.StateSetObject("initialized", "1")
+	sdk.StateSetObject("init_name", name)
+
+	event := "okinoko_sub_init|name:" + name
+	sdk.Log(event)
+
+	ret := "initialized: " + name
+	return &ret
+}
+
 //export create_offer
 func create_offer(payload *string) *string {
 	payloadStr := unwrapPayload(payload, "create_offer payload missing")
@@ -53,6 +83,10 @@ func change_offer_description(payload *string) *string {
 		sdk.Abort("only offer provider can change description")
 	}
 
+	if meta.State == OfferStateClosed {
+		sdk.Abort("cannot change description of a closed offer")
+	}
+
 	saveOfferDescription(args.OfferID, args.Description)
 	emitOfferDescriptionChanged(args.OfferID, args.Description)
 
@@ -87,15 +121,11 @@ func close_offer(payload *string) *string {
 	return &ret
 }
 
-//export pay_offer
-func pay_offer(payload *string) *string {
-	payloadStr := unwrapPayload(payload, "pay_offer payload missing")
-	args := parsePayOffer(payloadStr)
-
-	transfer := getFirstTransferAllow()
-	if transfer == nil {
-		sdk.Abort("transfer.allow intent required")
-	}
+//export reopen_offer
+func reopen_offer(payload *string) *string {
+	payloadStr := unwrapPayload(payload, "reopen_offer payload missing")
+	// same format as close_offer: just offerID
+	args := parseCloseOffer(payloadStr)
 
 	meta := loadOfferMetadata(args.OfferID)
 	if meta == nil {
@@ -103,17 +133,51 @@ func pay_offer(payload *string) *string {
 	}
 
 	sender := getSenderAddress()
-	senderStr := sender.String()
-	now := nowUnix()
-
-	if transfer.Token.String() != meta.Asset.String() {
-		sdk.Abort("asset mismatch")
+	if meta.Provider.String() != sender.String() {
+		sdk.Abort("only offer provider can reopen offer")
 	}
 
+	if meta.State == OfferStateActive {
+		sdk.Abort("offer is already active")
+	}
+
+	meta.State = OfferStateActive
+	saveOfferMetadata(meta)
+	emitOfferReopened(args.OfferID)
+
+	ret := "offer reopened"
+	return &ret
+}
+
+//export pay_offer
+func pay_offer(payload *string) *string {
+	payloadStr := unwrapPayload(payload, "pay_offer payload missing")
+	args := parsePayOffer(payloadStr)
+
+	meta := loadOfferMetadata(args.OfferID)
+	if meta == nil {
+		sdk.Abort("offer not found")
+	}
+
+	if meta.State != OfferStateActive {
+		sdk.Abort("offer is not active")
+	}
+
+	transfer := getTransferAllowForAsset(meta.Asset)
+	if transfer == nil {
+		sdk.Abort("transfer.allow intent required for offer asset")
+	}
+
+	sender := getSenderAddress()
+	senderStr := sender.String()
+
+	if senderStr == meta.Provider.String() {
+		sdk.Abort("provider cannot pay for own offer")
+	}
+
+	now := nowUnix()
+
 	if meta.OfferType == OfferTypeOneTime {
-		if meta.State != OfferStateActive {
-			sdk.Abort("offer is not active")
-		}
 		totalAmount := FloatToAmount(transfer.Limit)
 		if totalAmount <= 0 {
 			sdk.Abort("payment amount must be greater than 0")
@@ -123,14 +187,9 @@ func pay_offer(payload *string) *string {
 		}
 		sdk.HiveDraw(AmountToInt64(totalAmount), meta.Asset)
 		sdk.HiveTransfer(meta.Provider, AmountToInt64(totalAmount), meta.Asset)
-		emitOfferPaid(meta.ID, sender, totalAmount, meta.Asset)
+		emitOfferPaid(meta.ID, sender, meta.Provider, totalAmount, meta.Asset)
 		ret := "offer paid"
 		return &ret
-	}
-
-	subscriberIndex := loadSubscriberIndex(args.OfferID, senderStr)
-	if meta.State == OfferStateClosed && subscriberIndex == 0 {
-		sdk.Abort("offer is closed")
 	}
 
 	if args.Interval == IntervalUnknown {
@@ -148,6 +207,8 @@ func pay_offer(payload *string) *string {
 		sdk.Abort("payment amount must be greater than 0")
 	}
 
+	subscriberIndex := loadSubscriberIndex(args.OfferID, senderStr)
+
 	if subscriberIndex == 0 {
 		if totalAmount < price {
 			sdk.Abort("subscription payment must be at least the interval price")
@@ -155,6 +216,7 @@ func pay_offer(payload *string) *string {
 		sdk.HiveDraw(AmountToInt64(totalAmount), meta.Asset)
 		stats := loadOfferStats(args.OfferID)
 		stats.SubscriberCount++
+		stats.ActiveCount++
 		subscriberIndex = stats.SubscriberCount
 		saveOfferStats(args.OfferID, stats)
 
@@ -169,7 +231,7 @@ func pay_offer(payload *string) *string {
 		saveSubscriberIndex(args.OfferID, senderStr, subscriberIndex)
 
 		sdk.HiveTransfer(meta.Provider, AmountToInt64(price), meta.Asset)
-		emitSubscriptionStarted(meta.ID, sender, args.Interval, totalAmount, entry.Balance, entry.NextBillingAt, meta.Asset)
+		emitSubscriptionStarted(meta.ID, sender, subscriberIndex, args.Interval, totalAmount, entry.Balance, entry.NextBillingAt, meta.Asset)
 
 		ret := "subscription started"
 		return &ret
@@ -187,13 +249,9 @@ func pay_offer(payload *string) *string {
 		sdk.HiveDraw(AmountToInt64(totalAmount), meta.Asset)
 		entry.Balance += totalAmount
 		saveSubscriberEntry(args.OfferID, subscriberIndex, entry)
-		emitSubscriptionStarted(meta.ID, sender, entry.Interval, totalAmount, entry.Balance, entry.NextBillingAt, meta.Asset)
+		emitSubscriptionToppedUp(meta.ID, sender, entry.Interval, totalAmount, entry.Balance, entry.NextBillingAt, meta.Asset)
 		ret := "subscription topped up"
 		return &ret
-	}
-
-	if meta.State == OfferStateClosed {
-		sdk.Abort("offer is closed")
 	}
 
 	available := entry.Balance + totalAmount
@@ -208,8 +266,12 @@ func pay_offer(payload *string) *string {
 	entry.Balance = available - price
 	saveSubscriberEntry(args.OfferID, subscriberIndex, entry)
 
+	stats := loadOfferStats(args.OfferID)
+	stats.ActiveCount++
+	saveOfferStats(args.OfferID, stats)
+
 	sdk.HiveTransfer(meta.Provider, AmountToInt64(price), meta.Asset)
-	emitSubscriptionStarted(meta.ID, sender, entry.Interval, totalAmount, entry.Balance, entry.NextBillingAt, meta.Asset)
+	emitSubscriptionReactivated(meta.ID, sender, subscriberIndex, entry.Interval, totalAmount, entry.Balance, entry.NextBillingAt, meta.Asset)
 
 	ret := "subscription reactivated"
 	return &ret
@@ -239,10 +301,20 @@ func cancel_subscription(payload *string) *string {
 		sdk.Abort("subscription entry missing")
 	}
 
+	if !entry.Active {
+		sdk.Abort("subscription is already inactive")
+	}
+
 	refund := entry.Balance
 	entry.Balance = 0
 	entry.Active = false
 	saveSubscriberEntry(args.OfferID, subscriberIndex, entry)
+
+	stats := loadOfferStats(args.OfferID)
+	if stats.ActiveCount > 0 {
+		stats.ActiveCount--
+	}
+	saveOfferStats(args.OfferID, stats)
 
 	if refund > 0 {
 		sdk.HiveTransfer(sender, AmountToInt64(refund), meta.Asset)
@@ -276,7 +348,27 @@ func collect_subscriptions(payload *string) *string {
 	stats := loadOfferStats(args.OfferID)
 	now := nowUnix()
 
-	for i := uint64(1); i <= stats.SubscriberCount; i++ {
+	start := uint64(1)
+	if args.Offset > 0 {
+		start = args.Offset
+	}
+	end := stats.SubscriberCount
+	if args.Limit > 0 {
+		maxEnd := start + args.Limit - 1
+		if maxEnd < start {
+			// uint64 overflow: clamp to subscriber count
+			maxEnd = end
+		}
+		if maxEnd < end {
+			end = maxEnd
+		}
+	}
+
+	collected := 0
+	processed := uint64(0)
+	deactivated := uint64(0)
+
+	for i := start; i <= end; i++ {
 		entry := loadSubscriberEntry(args.OfferID, i)
 		if entry == nil || !entry.Active {
 			continue
@@ -284,6 +376,7 @@ func collect_subscriptions(payload *string) *string {
 		if now < entry.NextBillingAt {
 			continue
 		}
+		processed++
 		price, ok := lookupIntervalPrice(intervals, entry.Interval)
 		if !ok {
 			sdk.Abort("interval pricing missing")
@@ -298,17 +391,30 @@ func collect_subscriptions(payload *string) *string {
 			entry.NextBillingAt += intervalDuration(entry.Interval)
 			sdk.HiveTransfer(meta.Provider, AmountToInt64(price), meta.Asset)
 			emitSubscriptionCollected(args.OfferID, AddressFromString(entry.Address), price, entry.Balance, entry.NextBillingAt, meta.Asset)
+			collected++
 		}
 		if inactive {
 			entry.Active = false
 			saveSubscriberEntry(args.OfferID, i, entry)
-			emitSubscriptionInactive(args.OfferID, AddressFromString(entry.Address))
+			emitSubscriptionInactive(args.OfferID, AddressFromString(entry.Address), entry.Balance, meta.Asset)
+			deactivated++
 			continue
 		}
 		saveSubscriberEntry(args.OfferID, i, entry)
 	}
 
-	ret := "subscriptions collected"
+	if deactivated > 0 {
+		if stats.ActiveCount >= deactivated {
+			stats.ActiveCount -= deactivated
+		} else {
+			stats.ActiveCount = 0
+		}
+		saveOfferStats(args.OfferID, stats)
+	}
+
+	emitCollectSummary(args.OfferID, collected, processed, deactivated)
+
+	ret := "subscriptions collected: " + strconv.Itoa(collected)
 	return &ret
 }
 
@@ -339,9 +445,20 @@ func admin_disable_subscription(payload *string) *string {
 		sdk.Abort("subscription entry missing")
 	}
 
+	if !entry.Active {
+		sdk.Abort("subscription is already inactive")
+	}
+
 	entry.Active = false
 	saveSubscriberEntry(args.OfferID, subscriberIndex, entry)
-	emitSubscriptionAdminDisabled(args.OfferID, sender, args.Subscriber)
+
+	stats := loadOfferStats(args.OfferID)
+	if stats.ActiveCount > 0 {
+		stats.ActiveCount--
+	}
+	saveOfferStats(args.OfferID, stats)
+
+	emitSubscriptionAdminDisabled(args.OfferID, sender, args.Subscriber, entry.Balance, meta.Asset)
 
 	ret := "subscription disabled"
 	return &ret
@@ -374,15 +491,28 @@ func admin_refund_subscription(payload *string) *string {
 		sdk.Abort("subscription entry missing")
 	}
 
+	if !entry.Active && entry.Balance == 0 {
+		sdk.Abort("subscription is already inactive with zero balance")
+	}
+
+	wasActive := entry.Active
 	refund := entry.Balance
 	entry.Balance = 0
 	entry.Active = false
 	saveSubscriberEntry(args.OfferID, subscriberIndex, entry)
 
+	if wasActive {
+		stats := loadOfferStats(args.OfferID)
+		if stats.ActiveCount > 0 {
+			stats.ActiveCount--
+		}
+		saveOfferStats(args.OfferID, stats)
+	}
+
 	if refund > 0 {
 		sdk.HiveTransfer(args.Subscriber, AmountToInt64(refund), meta.Asset)
 	}
-	emitSubscriptionAdminRefund(args.OfferID, sender, args.Subscriber, refund, meta.Asset)
+	emitSubscriptionAdminRefund(args.OfferID, sender, args.Subscriber, wasActive, refund, meta.Asset)
 
 	ret := "subscription refunded"
 	return &ret

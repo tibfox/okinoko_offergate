@@ -36,6 +36,10 @@ func SetupContractTest() *test_utils.ContractTest {
 	ct.Deposit("hive:dave", 200000, ledgerDb.AssetHive)
 	ct.Deposit("hive:eve", 200000, ledgerDb.AssetHive)
 	ct.Deposit("hive:creator", 200000, ledgerDb.AssetHive)
+	ct.Deposit("hive:alice", 200000, ledgerDb.AssetHbd)
+	ct.Deposit("hive:bob", 200000, ledgerDb.AssetHbd)
+	ct.Deposit("hive:charlie", 200000, ledgerDb.AssetHbd)
+	ct.Deposit("hive:creator", 200000, ledgerDb.AssetHbd)
 	return &ct
 }
 

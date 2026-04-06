@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/binary"
-	"math"
 	"okinoko_subs/sdk"
 )
 
@@ -21,6 +20,7 @@ type OfferMetadata struct {
 // OfferStats keeps lightweight counters for an offer.
 type OfferStats struct {
 	SubscriberCount uint64
+	ActiveCount     uint64
 }
 
 // encodeOfferMetadata encodes offer metadata.
@@ -65,8 +65,11 @@ func decodeOfferMetadata(data string) *OfferMetadata {
 	assetStr, off := readString(buf, offset)
 	m.Asset = AssetFromString(assetStr)
 	offset = off
-	oneTimePrice, off := readInt64(buf, offset)
+	oneTimePrice, offset := readInt64(buf, offset)
 	m.OneTimePrice = Amount(oneTimePrice)
+	if offset != len(buf) {
+		sdk.Abort("decode error: unexpected trailing data in offer metadata")
+	}
 
 	return m
 }
@@ -89,6 +92,9 @@ func decodeOfferIntervals(data string) []OfferInterval {
 
 	count, off := readUint64(buf, offset)
 	offset = off
+	if count > 3 {
+		sdk.Abort("decode error: interval count exceeds maximum (3)")
+	}
 	intervals := make([]OfferInterval, count)
 	for i := uint64(0); i < count; i++ {
 		if offset >= len(buf) {
@@ -103,13 +109,17 @@ func decodeOfferIntervals(data string) []OfferInterval {
 			Price:    Amount(price),
 		}
 	}
+	if offset != len(buf) {
+		sdk.Abort("decode error: unexpected trailing data in offer intervals")
+	}
 	return intervals
 }
 
 // encodeOfferStats encodes offer stats.
 func encodeOfferStats(s *OfferStats) string {
-	buf := make([]byte, 0, 8)
+	buf := make([]byte, 0, 16)
 	buf = appendUint64(buf, s.SubscriberCount)
+	buf = appendUint64(buf, s.ActiveCount)
 	return string(buf)
 }
 
@@ -120,6 +130,13 @@ func decodeOfferStats(data string) *OfferStats {
 
 	s := &OfferStats{}
 	s.SubscriberCount, offset = readUint64(buf, offset)
+	// ActiveCount was added later; gracefully handle old 8-byte stats
+	if offset < len(buf) {
+		s.ActiveCount, offset = readUint64(buf, offset)
+	}
+	if offset != len(buf) {
+		sdk.Abort("decode error: unexpected trailing data in offer stats")
+	}
 
 	return s
 }
@@ -159,6 +176,10 @@ func decodeSubscriptionEntry(data string) *SubscriptionEntry {
 		sdk.Abort("decode error: unexpected end of data")
 	}
 	entry.Active = buf[offset] == 1
+	offset++
+	if offset != len(buf) {
+		sdk.Abort("decode error: unexpected trailing data in subscription entry")
+	}
 
 	return entry
 }
@@ -174,12 +195,6 @@ func appendUint64(buf []byte, v uint64) []byte {
 func appendInt64(buf []byte, v int64) []byte {
 	b := make([]byte, 8)
 	binary.LittleEndian.PutUint64(b, uint64(v))
-	return append(buf, b...)
-}
-
-func appendFloat64(buf []byte, v float64) []byte {
-	b := make([]byte, 8)
-	binary.LittleEndian.PutUint64(b, math.Float64bits(v))
 	return append(buf, b...)
 }
 
@@ -202,16 +217,17 @@ func readInt64(buf []byte, offset int) (int64, int) {
 	return int64(v), off
 }
 
-func readFloat64(buf []byte, offset int) (float64, int) {
-	v, off := readUint64(buf, offset)
-	return math.Float64frombits(v), off
-}
-
 func readString(buf []byte, offset int) (string, int) {
 	length, off := readUint64(buf, offset)
-	if off+int(length) > len(buf) {
+	// Guard against uint64->int overflow on 32-bit WASM where int is 32 bits.
+	// A corrupted length could wrap negative and bypass the bounds check.
+	if length > uint64(len(buf)) {
+		sdk.Abort("decode error: string length exceeds buffer size")
+	}
+	end := off + int(length)
+	if end > len(buf) {
 		sdk.Abort("decode error: insufficient data for string")
 	}
-	s := string(buf[off : off+int(length)])
-	return s, off + int(length)
+	s := string(buf[off:end])
+	return s, end
 }

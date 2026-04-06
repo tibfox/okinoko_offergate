@@ -23,8 +23,8 @@ func parseCreateOffer(payload string) *CreateOfferArgs {
 	if len(name) > 100 {
 		sdk.Abort("offer name must be 100 characters or less")
 	}
-	if strings.Contains(name, "|") {
-		sdk.Abort("offer name cannot contain pipe character")
+	if containsControlChars(name) {
+		sdk.Abort("offer name cannot contain control characters")
 	}
 
 	offerTypeRaw := strings.TrimSpace(parts[1])
@@ -55,11 +55,14 @@ func parseCreateOffer(payload string) *CreateOfferArgs {
 	if description == "" {
 		sdk.Abort("description is required")
 	}
-	if strings.Contains(description, "|") {
-		sdk.Abort("description cannot contain pipe character")
-	}
 	if len(description) > 500 {
 		sdk.Abort("description must be 500 characters or less")
+	}
+	if containsControlChars(description) {
+		sdk.Abort("description cannot contain control characters")
+	}
+	if strings.Contains(description, "|") {
+		sdk.Abort("description cannot contain pipe character")
 	}
 
 	args := &CreateOfferArgs{
@@ -142,11 +145,14 @@ func parseChangeOfferDescription(payload string) *ChangeOfferDescriptionArgs {
 	if description == "" {
 		sdk.Abort("description is required")
 	}
-	if strings.Contains(description, "|") {
-		sdk.Abort("description cannot contain pipe character")
-	}
 	if len(description) > 500 {
 		sdk.Abort("description must be 500 characters or less")
+	}
+	if containsControlChars(description) {
+		sdk.Abort("description cannot contain control characters")
+	}
+	if strings.Contains(description, "|") {
+		sdk.Abort("description cannot contain pipe character")
 	}
 
 	return &ChangeOfferDescriptionArgs{
@@ -202,13 +208,36 @@ func parseCancelSubscription(payload string) *CancelSubscriptionArgs {
 }
 
 // parseCollectSubscriptions parses the payload for collect_subscriptions.
-// Format: offerID
+// Format: offerID or offerID|offset|limit
 func parseCollectSubscriptions(payload string) *CollectSubscriptionsArgs {
-	offerID, err := strconv.ParseUint(strings.TrimSpace(payload), 10, 64)
+	parts := strings.Split(payload, "|")
+	if len(parts) < 1 || len(parts) > 3 {
+		sdk.Abort("invalid collect_subscriptions payload format: expected offerID or offerID|offset|limit")
+	}
+
+	offerID, err := strconv.ParseUint(strings.TrimSpace(parts[0]), 10, 64)
 	if err != nil || offerID == 0 {
 		sdk.Abort("invalid offer ID")
 	}
-	return &CollectSubscriptionsArgs{OfferID: offerID}
+
+	args := &CollectSubscriptionsArgs{OfferID: offerID}
+
+	if len(parts) >= 2 {
+		offset, err := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 64)
+		if err != nil || offset == 0 {
+			sdk.Abort("invalid offset: must be >= 1 (subscriber indices are 1-based)")
+		}
+		args.Offset = offset
+	}
+	if len(parts) == 3 {
+		limit, err := strconv.ParseUint(strings.TrimSpace(parts[2]), 10, 64)
+		if err != nil || limit == 0 {
+			sdk.Abort("invalid limit: must be >= 1")
+		}
+		args.Limit = limit
+	}
+
+	return args
 }
 
 // parseAdminSubscription parses payload for admin subscription actions.

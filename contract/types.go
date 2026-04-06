@@ -2,9 +2,8 @@ package main
 
 import (
 	"math"
-	"strings"
-
 	"okinoko_subs/sdk"
+	"strings"
 )
 
 const AmountScale = 1000
@@ -64,13 +63,6 @@ type OfferInterval struct {
 	Price    Amount
 }
 
-// Offer represents a fully hydrated offer.
-type Offer struct {
-	Metadata    *OfferMetadata
-	Description string
-	Intervals   []OfferInterval
-}
-
 // SubscriptionEntry tracks a user's subscription state for an offer.
 type SubscriptionEntry struct {
 	Address       string
@@ -118,9 +110,11 @@ type AdminSubscriptionArgs struct {
 	Subscriber sdk.Address
 }
 
-// CollectSubscriptionsArgs collects a new billing period.
+// CollectSubscriptionsArgs collects a new billing period with optional paging.
 type CollectSubscriptionsArgs struct {
 	OfferID uint64
+	Offset  uint64
+	Limit   uint64
 }
 
 // intervalString returns the string for an interval.
@@ -142,12 +136,12 @@ func parseInterval(value string) (IntervalType, bool) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "monthly":
 		return IntervalMonthly, true
-	case "quarterly", "quartery":
+	case "quarterly":
 		return IntervalQuarter, true
 	case "yearly":
 		return IntervalYearly, true
 	default:
-		return IntervalMonthly, false
+		return IntervalUnknown, false
 	}
 }
 
@@ -173,18 +167,13 @@ func intervalDuration(interval IntervalType) int64 {
 	case IntervalYearly:
 		return yearlySeconds
 	default:
-		return monthlySeconds
+		sdk.Abort("unknown interval type")
+		return 0
 	}
 }
 
 // AddressFromString converts a human string to the platform-specific address wrapper.
 func AddressFromString(s string) sdk.Address { return sdk.Address(s) }
 
-// AddressToString turns the wrapped type back into the underlying string.
-func AddressToString(a sdk.Address) string { return a.String() }
-
 // AssetFromString wraps a ticker string so type checking keeps us honest.
 func AssetFromString(s string) sdk.Asset { return sdk.Asset(s) }
-
-// AssetToString unwraps the ticker string for logs or SDK calls.
-func AssetToString(a sdk.Asset) string { return a.String() }

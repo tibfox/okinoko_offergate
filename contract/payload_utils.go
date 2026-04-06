@@ -30,3 +30,14 @@ func unwrapPayload(payload *string, errMsg string) string {
 	}
 	return raw
 }
+
+// containsControlChars returns true if the string contains newlines, tabs, or other control characters.
+func containsControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 || b == 0x7f {
+			return true
+		}
+	}
+	return false
+}

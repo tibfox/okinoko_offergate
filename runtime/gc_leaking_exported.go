@@ -156,6 +156,7 @@ func GC() {
 	// No-op.
 }
 
+//go:linkname SetFinalizer runtime.SetFinalizer
 func SetFinalizer(obj interface{}, finalizer interface{}) {
 	// No-op.
 }
