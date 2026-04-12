@@ -1,4 +1,4 @@
-module okinoko_subs
+module okinoko_offergate
 
 go 1.24.0
 

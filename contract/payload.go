@@ -1,7 +1,7 @@
 package main
 
 import (
-	"okinoko_subs/sdk"
+	"okinoko_offergate/sdk"
 	"strconv"
 	"strings"
 )

@@ -2,7 +2,7 @@ package sdk
 
 import (
 	"encoding/hex"
-	_ "okinoko_subs/runtime"
+	_ "okinoko_offergate/runtime"
 	"strconv"
 
 	"github.com/CosmWasm/tinyjson"

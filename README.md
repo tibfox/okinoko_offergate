@@ -1,4 +1,4 @@
-# Okinoko Subs
+# Okinoko Offergate
 
 Subscription management contract for the VSC network. Service providers can publish one-time or recurring offers, users can prepay subscription balances, and providers can collect interval charges on schedule.
 
@@ -9,7 +9,7 @@ Subscription management contract for the VSC network. Service providers can publ
 ## Table of Contents
 
 - [Quick Usability Examples](#quick-usability-examples)
-- [What Is Okinoko Subs?](#what-is-okinoko-subs)
+- [What Is Okinoko Offergate?](#what-is-okinoko-offergate)
 - [How It Works](#how-it-works)
   - [Creating an Offer](#creating-an-offer)
   - [Paying for an Offer](#paying-for-an-offer)
@@ -53,12 +53,12 @@ get_offer_count                   # total offers created
 
 ---
 
-## What Is Okinoko Subs?
+## What Is Okinoko Offergate?
 
-Okinoko Subs lets service providers manage paid offers on-chain:
+Okinoko Offergate lets service providers manage paid offers on-chain:
 
 - **One-time offers** with an exact fixed price.
-- **Subscription offers** with one or more intervals: monthly, quarterly, yearly.
+- **Subscription offers** with one or more intervals: daily, monthly, quarterly, semi-annual, yearly.
 - **Prepaid balances** for subscriptions, charged per interval when due.
 
 Payments support both **HIVE** and **HBD**.
@@ -220,8 +220,10 @@ Omitting the subscriber address queries the caller's own subscription.
 
 | Interval | Duration | Keyword |
 |----------|----------|---------|
+| Daily | 1 day (86,400 seconds) | `daily` |
 | Monthly | 30 days (2,592,000 seconds) | `monthly` |
 | Quarterly | 90 days (7,776,000 seconds) | `quarterly` |
+| Semi-Annual | 180 days (15,552,000 seconds) | `semi_annual` |
 | Yearly | 365 days (31,536,000 seconds) | `yearly` |
 
 ---
@@ -368,7 +370,7 @@ or|id:<id>|provider:<address>|subscriber:<address>|refund:<amount>|asset:<asset>
 
 **Pricing rules:**
 - One-time: `pricing` is a single value (e.g., `5.000`). Minimum `0.001`.
-- Subscription: `pricing` is `interval=price` CSV (e.g., `monthly=5.000,quarterly=12.000`). Minimum `0.001` per interval.
+- Subscription: `pricing` is `interval=price` CSV (e.g., `daily=0.500,monthly=5.000,quarterly=12.000,semi_annual=22.000,yearly=40.000`). Minimum `0.001` per interval.
 - Pricing is **immutable** after offer creation to protect subscribers from unexpected changes.
 
 **Asset rules:**

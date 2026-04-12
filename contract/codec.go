@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/binary"
-	"okinoko_subs/sdk"
+	"okinoko_offergate/sdk"
 )
 
 // OfferMetadata contains the static offer data (excluding description/intervals).
@@ -92,8 +92,8 @@ func decodeOfferIntervals(data string) []OfferInterval {
 
 	count, off := readUint64(buf, offset)
 	offset = off
-	if count > 3 {
-		sdk.Abort("decode error: interval count exceeds maximum (3)")
+	if count > 5 {
+		sdk.Abort("decode error: interval count exceeds maximum (5)")
 	}
 	intervals := make([]OfferInterval, count)
 	for i := uint64(0); i < count; i++ {

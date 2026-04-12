@@ -2,7 +2,7 @@ package main
 
 import (
 	"math"
-	"okinoko_subs/sdk"
+	"okinoko_offergate/sdk"
 	"strings"
 )
 
@@ -45,16 +45,20 @@ const (
 type IntervalType uint8
 
 const (
-	IntervalMonthly IntervalType = 0
-	IntervalQuarter IntervalType = 1
-	IntervalYearly  IntervalType = 2
-	IntervalUnknown IntervalType = 255
+	IntervalDaily      IntervalType = 0
+	IntervalMonthly    IntervalType = 1
+	IntervalQuarter    IntervalType = 2
+	IntervalSemiAnnual IntervalType = 3
+	IntervalYearly     IntervalType = 4
+	IntervalUnknown    IntervalType = 255
 )
 
 const (
-	monthlySeconds  int64 = 30 * 24 * 60 * 60
-	quarterSeconds  int64 = 90 * 24 * 60 * 60
-	yearlySeconds   int64 = 365 * 24 * 60 * 60
+	dailySeconds      int64 = 24 * 60 * 60
+	monthlySeconds    int64 = 30 * 24 * 60 * 60
+	quarterSeconds    int64 = 90 * 24 * 60 * 60
+	semiAnnualSeconds int64 = 180 * 24 * 60 * 60
+	yearlySeconds     int64 = 365 * 24 * 60 * 60
 )
 
 // OfferInterval links an interval with a price.
@@ -120,10 +124,14 @@ type CollectSubscriptionsArgs struct {
 // intervalString returns the string for an interval.
 func intervalString(interval IntervalType) string {
 	switch interval {
+	case IntervalDaily:
+		return "daily"
 	case IntervalMonthly:
 		return "monthly"
 	case IntervalQuarter:
 		return "quarterly"
+	case IntervalSemiAnnual:
+		return "semi_annual"
 	case IntervalYearly:
 		return "yearly"
 	default:
@@ -134,10 +142,14 @@ func intervalString(interval IntervalType) string {
 // parseInterval parses a string into an interval type.
 func parseInterval(value string) (IntervalType, bool) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "daily":
+		return IntervalDaily, true
 	case "monthly":
 		return IntervalMonthly, true
 	case "quarterly":
 		return IntervalQuarter, true
+	case "semi_annual":
+		return IntervalSemiAnnual, true
 	case "yearly":
 		return IntervalYearly, true
 	default:
@@ -160,10 +172,14 @@ func offerTypeString(offerType OfferType) string {
 // intervalDuration returns the interval duration in seconds.
 func intervalDuration(interval IntervalType) int64 {
 	switch interval {
+	case IntervalDaily:
+		return dailySeconds
 	case IntervalMonthly:
 		return monthlySeconds
 	case IntervalQuarter:
 		return quarterSeconds
+	case IntervalSemiAnnual:
+		return semiAnnualSeconds
 	case IntervalYearly:
 		return yearlySeconds
 	default:

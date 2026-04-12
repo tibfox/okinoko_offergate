@@ -1503,3 +1503,161 @@ func TestCollectSummaryDeactivatedCount(t *testing.T) {
 		nil, "hive:creator", true, uint(700_000_000), addDaysTimestamp(31))
 	assert.True(t, hasLogContaining(logs, "ocs|id:1|collected:1|processed:3|deactivated:2"))
 }
+
+// ============================================================================
+// DAILY INTERVAL TESTS
+// ============================================================================
+
+func TestCreateOfferDaily(t *testing.T) {
+	ct := SetupContractTest()
+	result, _, logs := CallContract(t, ct, "create_offer",
+		PayloadString("Daily Access|subscription|daily=1.000|hive|Daily access pass"),
+		nil, "hive:creator", true, uint(700_000_000))
+	assert.Contains(t, result.Ret, "offer created with ID: 1")
+	assert.True(t, hasLogContaining(logs, "daily=1.000"))
+}
+
+func TestDailySubscription(t *testing.T) {
+	ct := SetupContractTest()
+	CallContract(t, ct, "create_offer",
+		PayloadString("Daily|subscription|daily=1.000|hive|Daily plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	_, _, logs := CallContract(t, ct, "pay_offer", PayloadString("1|daily"), transferIntent("5.000"), "hive:alice", true, uint(700_000_000))
+	assert.True(t, hasLogContaining(logs, "interval:daily"))
+	assert.True(t, hasLogContaining(logs, "balance:4.000"))
+
+	gs, _, _ := CallContract(t, ct, "get_subscription", PayloadString("1"), nil, "hive:alice", true, uint(700_000_000))
+	assert.Contains(t, gs.Ret, "interval:daily")
+	assert.Contains(t, gs.Ret, "balance:4.000")
+	assert.Contains(t, gs.Ret, "active:true")
+}
+
+func TestDailyCollectAfterTwoDays(t *testing.T) {
+	ct := SetupContractTest()
+	CallContract(t, ct, "create_offer",
+		PayloadString("Daily|subscription|daily=1.000|hive|Daily plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	CallContract(t, ct, "pay_offer", PayloadString("1|daily"), transferIntent("3.000"), "hive:alice", true, uint(700_000_000))
+	// balance = 2.000 after first day charged
+
+	// Collect after 2 days (2 intervals overdue, catches up both)
+	r, _, logs := CallContractAt(t, ct, "collect_subscriptions", PayloadString("1"), nil, "hive:creator", true, uint(700_000_000), addDaysTimestamp(2))
+	assert.Contains(t, r.Ret, "subscriptions collected: 2")
+	assert.Equal(t, 2, len(findLogsWithPrefix(logs, "ocb|")))
+
+	gs, _, _ := CallContract(t, ct, "get_subscription", PayloadString("1"), nil, "hive:alice", true, uint(700_000_000))
+	assert.Contains(t, gs.Ret, "balance:0.000")
+	assert.Contains(t, gs.Ret, "active:true")
+}
+
+func TestDailyCatchUpMultipleDays(t *testing.T) {
+	ct := SetupContractTest()
+	CallContract(t, ct, "create_offer",
+		PayloadString("Daily|subscription|daily=2.000|hive|Daily plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	CallContract(t, ct, "pay_offer", PayloadString("1|daily"), transferIntent("10.000"), "hive:alice", true, uint(700_000_000))
+	// balance = 8.000 (first day charged on subscribe)
+
+	// Collect after 5 days: 4 intervals overdue, but balance only covers 4 x 2.000 = 8.000 exactly, then goes inactive
+	r, _, logs := CallContractAt(t, ct, "collect_subscriptions", PayloadString("1"), nil, "hive:creator", true, uint(700_000_000), addDaysTimestamp(5))
+	assert.Contains(t, r.Ret, "subscriptions collected: 4")
+	assert.Equal(t, 4, len(findLogsWithPrefix(logs, "ocb|")))
+
+	gs, _, _ := CallContract(t, ct, "get_subscription", PayloadString("1"), nil, "hive:alice", true, uint(700_000_000))
+	assert.Contains(t, gs.Ret, "balance:0.000")
+	// After 4 catches + 0 balance, subscriber goes inactive
+	assert.Contains(t, gs.Ret, "active:false")
+}
+
+func TestDailyAutoInactive(t *testing.T) {
+	ct := SetupContractTest()
+	CallContract(t, ct, "create_offer",
+		PayloadString("Daily|subscription|daily=1.000|hive|Daily plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	CallContract(t, ct, "pay_offer", PayloadString("1|daily"), transferIntent("1.000"), "hive:alice", true, uint(700_000_000))
+	// balance = 0 after first day charged
+
+	_, _, logs := CallContractAt(t, ct, "collect_subscriptions", PayloadString("1"), nil, "hive:creator", true, uint(700_000_000), addDaysTimestamp(2))
+	assert.True(t, hasLogContaining(logs, "oi|id:1|subscriber:hive:alice|balance:0.000|asset:hive|state:inactive"))
+
+	gs, _, _ := CallContract(t, ct, "get_subscription", PayloadString("1"), nil, "hive:alice", true, uint(700_000_000))
+	assert.Contains(t, gs.Ret, "active:false")
+}
+
+// ============================================================================
+// SEMI-ANNUAL INTERVAL TESTS
+// ============================================================================
+
+func TestCreateOfferSemiAnnual(t *testing.T) {
+	ct := SetupContractTest()
+	result, _, logs := CallContract(t, ct, "create_offer",
+		PayloadString("Semi Plan|subscription|semi_annual=50.000|hive|Six month plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	assert.Contains(t, result.Ret, "offer created with ID: 1")
+	assert.True(t, hasLogContaining(logs, "semi_annual=50.000"))
+}
+
+func TestSemiAnnualSubscription(t *testing.T) {
+	ct := SetupContractTest()
+	CallContract(t, ct, "create_offer",
+		PayloadString("Semi|subscription|semi_annual=50.000|hive|Six month plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	_, _, logs := CallContract(t, ct, "pay_offer", PayloadString("1|semi_annual"), transferIntent("100.000"), "hive:alice", true, uint(700_000_000))
+	assert.True(t, hasLogContaining(logs, "interval:semi_annual"))
+	assert.True(t, hasLogContaining(logs, "balance:50.000"))
+
+	gs, _, _ := CallContract(t, ct, "get_subscription", PayloadString("1"), nil, "hive:alice", true, uint(700_000_000))
+	assert.Contains(t, gs.Ret, "interval:semi_annual")
+	assert.Contains(t, gs.Ret, "balance:50.000")
+	assert.Contains(t, gs.Ret, "active:true")
+}
+
+func TestSemiAnnualCollect(t *testing.T) {
+	ct := SetupContractTest()
+	CallContract(t, ct, "create_offer",
+		PayloadString("Semi|subscription|semi_annual=50.000|hive|Six month plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	CallContract(t, ct, "pay_offer", PayloadString("1|semi_annual"), transferIntent("150.000"), "hive:alice", true, uint(700_000_000))
+	// balance = 100.000
+
+	// Collect after 181 days (1 semi-annual interval)
+	r, _, logs := CallContractAt(t, ct, "collect_subscriptions", PayloadString("1"), nil, "hive:creator", true, uint(700_000_000), addDaysTimestamp(181))
+	assert.Contains(t, r.Ret, "subscriptions collected: 1")
+	assert.True(t, hasLogContaining(logs, "amount:50.000"))
+
+	gs, _, _ := CallContract(t, ct, "get_subscription", PayloadString("1"), nil, "hive:alice", true, uint(700_000_000))
+	assert.Contains(t, gs.Ret, "balance:50.000")
+	assert.Contains(t, gs.Ret, "active:true")
+}
+
+func TestSemiAnnualAutoInactive(t *testing.T) {
+	ct := SetupContractTest()
+	CallContract(t, ct, "create_offer",
+		PayloadString("Semi|subscription|semi_annual=50.000|hive|Six month plan"),
+		nil, "hive:creator", true, uint(700_000_000))
+	CallContract(t, ct, "pay_offer", PayloadString("1|semi_annual"), transferIntent("50.000"), "hive:alice", true, uint(700_000_000))
+	// balance = 0
+
+	_, _, logs := CallContractAt(t, ct, "collect_subscriptions", PayloadString("1"), nil, "hive:creator", true, uint(700_000_000), addDaysTimestamp(181))
+	assert.True(t, hasLogContaining(logs, "oi|id:1|subscriber:hive:alice|balance:0.000|asset:hive|state:inactive"))
+
+	gs, _, _ := CallContract(t, ct, "get_subscription", PayloadString("1"), nil, "hive:alice", true, uint(700_000_000))
+	assert.Contains(t, gs.Ret, "active:false")
+}
+
+// ============================================================================
+// ALL INTERVALS COMBINED TEST
+// ============================================================================
+
+func TestCreateOfferAllIntervals(t *testing.T) {
+	ct := SetupContractTest()
+	result, _, logs := CallContract(t, ct, "create_offer",
+		PayloadString("All Plan|subscription|daily=0.500,monthly=5.000,quarterly=12.000,semi_annual=22.000,yearly=40.000|hive|All intervals"),
+		nil, "hive:creator", true, uint(700_000_000))
+	assert.Contains(t, result.Ret, "offer created with ID: 1")
+	assert.True(t, hasLogContaining(logs, "daily=0.500"))
+	assert.True(t, hasLogContaining(logs, "monthly=5.000"))
+	assert.True(t, hasLogContaining(logs, "quarterly=12.000"))
+	assert.True(t, hasLogContaining(logs, "semi_annual=22.000"))
+	assert.True(t, hasLogContaining(logs, "yearly=40.000"))
+}
