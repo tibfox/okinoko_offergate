@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"vsc-node/modules/db/vsc/contracts"
+	ledgerDb "vsc-node/modules/db/vsc/ledger"
 )
 
 const baseTimestamp = "2025-09-03T00:00:00"
@@ -55,7 +56,7 @@ func hbdTransferIntent(amount string) []contracts.Intent {
 }
 
 // ============================================================================
-// CREATE OFFER — positive
+// CREATE OFFER - positive
 // ============================================================================
 
 func TestCreateOfferOneTime(t *testing.T) {
@@ -139,7 +140,7 @@ func TestCreateOfferTypeAliases(t *testing.T) {
 }
 
 // ============================================================================
-// CREATE OFFER — negative
+// CREATE OFFER - negative
 // ============================================================================
 
 func TestCreateOfferEmptyPayload(t *testing.T) {
@@ -374,7 +375,7 @@ func TestReopenOfferWrongProvider(t *testing.T) {
 }
 
 // ============================================================================
-// PAY OFFER — one-time positive
+// PAY OFFER - one-time positive
 // ============================================================================
 
 func TestPayOneTimeSuccess(t *testing.T) {
@@ -400,7 +401,7 @@ func TestPayOneTimeMultipleBuyersSameOffer(t *testing.T) {
 }
 
 // ============================================================================
-// PAY OFFER — one-time negative
+// PAY OFFER - one-time negative
 // ============================================================================
 
 func TestPayOneTimeExactPriceRequired(t *testing.T) {
@@ -490,7 +491,7 @@ func TestPayOfferDuplicateIntentFails(t *testing.T) {
 }
 
 // ============================================================================
-// PAY OFFER — subscription positive
+// PAY OFFER - subscription positive
 // ============================================================================
 
 func TestSubscriptionStartExactPrice(t *testing.T) {
@@ -543,7 +544,7 @@ func TestSubscriptionTopUpSmallAmount(t *testing.T) {
 }
 
 // ============================================================================
-// PAY OFFER — subscription negative
+// PAY OFFER - subscription negative
 // ============================================================================
 
 func TestSubscriptionMissingInterval(t *testing.T) {
@@ -789,14 +790,22 @@ func TestCollectCatchUpPartialThenInactive(t *testing.T) {
 	assert.True(t, hasLogContaining(logs, "oi|id:1|subscriber:hive:alice"))
 }
 
-func TestCollectWrongProviderFails(t *testing.T) {
+// collect_subscriptions is open to anyone (a keeper collects for creators);
+// the payout still only goes to the provider.
+func TestCollectByThirdPartyPaysProvider(t *testing.T) {
 	ct := SetupContractTest()
 	CallContract(t, ct, "create_offer",
 		PayloadString("Auth|subscription|monthly=5.000|hive|Test"),
 		nil, "hive:creator", true, uint(700_000_000))
-	result, _, _ := CallContractAt(t, ct, "collect_subscriptions",
-		PayloadString("1"), nil, "hive:alice", false, uint(700_000_000), addDaysTimestamp(31))
-	assert.Contains(t, result.Ret, "only offer provider can collect subscriptions")
+	CallContract(t, ct, "pay_offer",
+		PayloadString("1|monthly"), transferIntent("10.000"), "hive:alice", true, uint(700_000_000))
+	creatorBefore := ct.GetBalance("hive:creator", ledgerDb.AssetHive)
+	bobBefore := ct.GetBalance("hive:bob", ledgerDb.AssetHive)
+	_, _, logs := CallContractAt(t, ct, "collect_subscriptions",
+		PayloadString("1"), nil, "hive:bob", true, uint(700_000_000), addDaysTimestamp(31))
+	assert.True(t, hasLogContaining(logs, "ocb|id:1|subscriber:hive:alice|amount:5.000"))
+	assert.Equal(t, creatorBefore+5000, ct.GetBalance("hive:creator", ledgerDb.AssetHive))
+	assert.Equal(t, bobBefore, ct.GetBalance("hive:bob", ledgerDb.AssetHive))
 }
 
 func TestCollectOneTimeOfferFails(t *testing.T) {

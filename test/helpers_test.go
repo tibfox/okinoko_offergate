@@ -18,12 +18,36 @@ import (
 
 var _ = embed.FS{} // just so "embed" can be imported
 
-const ContractID = "vsctestcontract"
+// Real mainnet ids, so the token's address checks (sdk.VerifyAddress) accept
+// "contract:<id>" exactly as they will on mainnet.
+const ContractID = "vsc1BpkPNtC1pBLhxtNn4uE3QkLhudoyzAiXUi"
 const ownerAddress = "hive:tibfox"
 const defaultTimestamp = "2025-09-03T00:00:00"
 
 //go:embed artifacts/main.wasm
 var ContractWasm []byte
+
+// TestMain makes the libp2p test config bind a random port. The upstream
+// default (10720) collides with anything already listening on the host.
+func TestMain(m *testing.M) {
+	if err := os.MkdirAll("data/config", 0755); err != nil {
+		panic(fmt.Sprintf("failed to create data/config: %v", err))
+	}
+	cfg := []byte(`{"Port":0,"ServerMode":false,"AllowPrivate":false,"Bootnodes":[],"AnnounceAddrs":[]}`)
+	if err := os.WriteFile("data/config/p2pConfig.json", cfg, 0644); err != nil {
+		panic(fmt.Sprintf("failed to write p2pConfig.json: %v", err))
+	}
+	os.Exit(m.Run())
+}
+
+// CallResult is the subset of a call result the tests look at. On failure
+// Ret carries the error message, like the older test_utils did.
+type CallResult struct {
+	Success bool
+	Ret     string
+	RcUsed  int64
+	GasUsed uint
+}
 
 // Setup an Instance of a test
 func SetupContractTest() *test_utils.ContractTest {
@@ -68,12 +92,12 @@ func CleanBadgerDB() {
 }
 
 // CallContract executes a contract action and asserts basic success
-func CallContract(t *testing.T, ct *test_utils.ContractTest, action string, payload json.RawMessage, intents []contracts.Intent, authUser string, expectedResult bool, maxGas uint) (stateEngine.TxResult, uint, map[string][]string) {
+func CallContract(t *testing.T, ct *test_utils.ContractTest, action string, payload json.RawMessage, intents []contracts.Intent, authUser string, expectedResult bool, maxGas uint) (CallResult, uint, map[string][]string) {
 	return callContractWithTimestamp(t, ct, action, payload, intents, authUser, expectedResult, maxGas, defaultTimestamp)
 }
 
 // CallContractAt executes a call but lets tests override the timestamp for expiry checks.
-func CallContractAt(t *testing.T, ct *test_utils.ContractTest, action string, payload json.RawMessage, intents []contracts.Intent, authUser string, expectedResult bool, maxGas uint, timestamp string) (stateEngine.TxResult, uint, map[string][]string) {
+func CallContractAt(t *testing.T, ct *test_utils.ContractTest, action string, payload json.RawMessage, intents []contracts.Intent, authUser string, expectedResult bool, maxGas uint, timestamp string) (CallResult, uint, map[string][]string) {
 	if timestamp == "" {
 		timestamp = defaultTimestamp
 	}
@@ -81,45 +105,91 @@ func CallContractAt(t *testing.T, ct *test_utils.ContractTest, action string, pa
 }
 
 // callContractWithTimestamp performs the real invocation, logging gas usage and asserting outcome.
-func callContractWithTimestamp(t *testing.T, ct *test_utils.ContractTest, action string, payload json.RawMessage, intents []contracts.Intent, authUser string, expectedResult bool, maxGas uint, timestamp string) (stateEngine.TxResult, uint, map[string][]string) {
-	if timestamp == "" {
-		timestamp = defaultTimestamp
-	}
-	fmt.Println(action)
-	result, gasUsed, logs := ct.Call(stateEngine.TxVscCallContract{
-		Caller: authUser,
-
-		Self: stateEngine.TxSelf{
-			TxId:                 fmt.Sprintf("%s-tx", action),
-			BlockId:              "block1",
-			Index:                0,
-			OpIndex:              0,
-			Timestamp:            timestamp,
-			RequiredAuths:        []string{authUser},
-			RequiredPostingAuths: []string{},
-		},
+func callContractWithTimestamp(t *testing.T, ct *test_utils.ContractTest, action string, payload json.RawMessage, intents []contracts.Intent, authUser string, expectedResult bool, maxGas uint, timestamp string) (CallResult, uint, map[string][]string) {
+	return callRaw(t, ct, CallSpec{
 		ContractId: ContractID,
 		Action:     action,
 		Payload:    payload,
-		RcLimit:    100000,
 		Intents:    intents,
+		ActiveAuth: authUser,
+		Timestamp:  timestamp,
+	}, expectedResult, maxGas)
+}
+
+// CallSpec describes one top-level contract call.
+type CallSpec struct {
+	ContractId  string
+	Action      string
+	Payload     json.RawMessage
+	Intents     []contracts.Intent
+	ActiveAuth  string // signer with the active key (required_auths)
+	PostingAuth string // signer with the posting key only (required_posting_auths)
+	Timestamp   string
+}
+
+var txCounter int
+
+// callRaw runs a call as either an active-key or a posting-key signer.
+func callRaw(t *testing.T, ct *test_utils.ContractTest, spec CallSpec, expectedResult bool, maxGas uint) (CallResult, uint, map[string][]string) {
+	if spec.Timestamp == "" {
+		spec.Timestamp = defaultTimestamp
+	}
+	if spec.ContractId == "" {
+		spec.ContractId = ContractID
+	}
+	required := []string{}
+	posting := []string{}
+	caller := spec.ActiveAuth
+	if spec.ActiveAuth != "" {
+		required = []string{spec.ActiveAuth}
+	} else {
+		posting = []string{spec.PostingAuth}
+		caller = spec.PostingAuth
+	}
+	txCounter++
+	fmt.Println(spec.Action)
+	res := ct.Call(stateEngine.TxVscCallContract{
+		Caller: caller,
+		Self: stateEngine.TxSelf{
+			TxId:                 fmt.Sprintf("%s-tx-%d", spec.Action, txCounter),
+			BlockId:              "block1",
+			Index:                0,
+			OpIndex:              0,
+			Timestamp:            spec.Timestamp,
+			RequiredAuths:        required,
+			RequiredPostingAuths: posting,
+		},
+		ContractId: spec.ContractId,
+		Action:     spec.Action,
+		Payload:    spec.Payload,
+		RcLimit:    100000,
+		Intents:    spec.Intents,
 	})
 
-	PrintLogs(logs)
-	PrintErrorIfFailed(result)
-	fmt.Printf("return msg: %s\n", result.Ret)
-	fmt.Printf("gas used: %d\n", gasUsed)
-	fmt.Printf("gas max : %d\n", maxGas)
-	fmt.Printf("RC used : %d\n", result.RcUsed)
+	logs := map[string][]string{}
+	for k, v := range res.Logs {
+		logs[k] = append(logs[k], v.Logs...)
+	}
+	out := CallResult{Success: res.Success, Ret: res.Ret, RcUsed: res.RcUsed, GasUsed: res.GasUsed}
+	if !res.Success {
+		out.Ret = res.ErrMsg
+		fmt.Println(res.Err, res.ErrMsg)
+	}
 
-	assert.LessOrEqual(t, gasUsed, maxGas, fmt.Sprintf("Gas %d exceeded limit %d", gasUsed, maxGas))
+	PrintLogs(logs)
+	fmt.Printf("return msg: %s\n", out.Ret)
+	fmt.Printf("gas used: %d\n", res.GasUsed)
+	fmt.Printf("gas max : %d\n", maxGas)
+	fmt.Printf("RC used : %d\n", res.RcUsed)
+
+	assert.LessOrEqual(t, res.GasUsed, maxGas, fmt.Sprintf("Gas %d exceeded limit %d", res.GasUsed, maxGas))
 
 	if expectedResult {
-		assert.True(t, result.Success, "Contract action failed with "+result.Ret)
+		assert.True(t, res.Success, "Contract action "+spec.Action+" failed with "+out.Ret)
 	} else {
-		assert.False(t, result.Success, "Contract action did not fail (as expected)")
+		assert.False(t, res.Success, "Contract action "+spec.Action+" did not fail (as expected)")
 	}
-	return result, gasUsed, logs
+	return out, res.GasUsed, logs
 }
 
 // PrintLogs prints all logs from a contract call
@@ -128,13 +198,6 @@ func PrintLogs(logs map[string][]string) {
 		for _, v := range values {
 			fmt.Printf("[%s] %s\n", key, v)
 		}
-	}
-}
-
-// PrintErrorIfFailed prints error if the contract call failed
-func PrintErrorIfFailed(result stateEngine.TxResult) {
-	if !result.Success {
-		fmt.Println(result.Err)
 	}
 }
 

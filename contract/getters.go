@@ -82,7 +82,7 @@ func get_subscription(payload *string) *string {
 			sdk.Abort("subscriber address is required")
 		}
 	} else {
-		subscriberAddr = getSenderAddress().String()
+		subscriberAddr = payerAddress(meta).String()
 	}
 
 	subscriberIndex := loadSubscriberIndex(offerID, subscriberAddr)
@@ -112,7 +112,7 @@ func get_subscription(payload *string) *string {
 
 //export get_offer_count
 func get_offer_count(payload *string) *string {
-	// payload is intentionally ignored — this function takes no arguments
+	// payload is intentionally ignored: this function takes no arguments
 	key := getOfferCounterKey()
 	counterPtr := sdk.StateGetObject(key)
 	var counter uint64

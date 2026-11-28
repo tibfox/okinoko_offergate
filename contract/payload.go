@@ -47,7 +47,12 @@ func parseCreateOffer(payload string) *CreateOfferArgs {
 	if assetRaw == "" {
 		sdk.Abort("asset is required")
 	}
-	if !isValidAsset(strings.ToLower(assetRaw)) {
+	asset := normalizeAsset(assetRaw)
+	tokenDecimals := -1
+	if isTokenAsset(asset) {
+		// Only whitelisted, currently accepted tokens can price new offers.
+		tokenDecimals = requireEnabledToken(sdk.Asset(asset)).Decimals
+	} else if !isValidAsset(asset) {
 		sdk.Abort("invalid asset")
 	}
 
@@ -69,7 +74,7 @@ func parseCreateOffer(payload string) *CreateOfferArgs {
 		Name:        name,
 		Description: description,
 		OfferType:   offerType,
-		Asset:       sdk.Asset(strings.ToLower(assetRaw)),
+		Asset:       sdk.Asset(asset),
 	}
 
 	if offerType == OfferTypeOneTime {
@@ -81,6 +86,9 @@ func parseCreateOffer(payload string) *CreateOfferArgs {
 			sdk.Abort("one-time price must be at least 0.001")
 		}
 		args.OneTimePrice = FloatToAmount(price)
+		if tokenDecimals >= 0 {
+			assertAmountFitsDecimals(args.OneTimePrice, tokenDecimals, "one-time price")
+		}
 		return args
 	}
 
@@ -114,9 +122,13 @@ func parseCreateOffer(payload string) *CreateOfferArgs {
 		if price < 0.001 {
 			sdk.Abort("interval price must be at least 0.001")
 		}
+		amount := FloatToAmount(price)
+		if tokenDecimals >= 0 {
+			assertAmountFitsDecimals(amount, tokenDecimals, "interval price")
+		}
 		intervals = append(intervals, OfferInterval{
 			Interval: interval,
-			Price:    FloatToAmount(price),
+			Price:    amount,
 		})
 		seen[interval] = true
 	}

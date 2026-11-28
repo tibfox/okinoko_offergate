@@ -14,7 +14,10 @@
 //   - get_offer: Query offer details
 //   - get_subscription: Query subscription status
 //   - get_offer_count: Query total number of offers
-// Modified: 2026-04-06
+//   - add_token / remove_token: Owner manages the custom token whitelist
+//   - get_tokens: Query accepted custom tokens
+// Assets: hive, hbd, or token:<contractId> (whitelisted tokens, 3SP first)
+// Modified: 2026-11-28
 ////////////////////////////////////////////////////////////////////////////////
 
 package main
