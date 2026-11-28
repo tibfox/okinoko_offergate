@@ -42,10 +42,11 @@ type TransferAllow struct {
 	Token sdk.Asset
 }
 
-// validAssets lists the supported asset types.
+// validAssets lists the supported native asset types. Custom tokens use the
+// "token:<contractId>" form (see tokens.go).
 var validAssets = []string{sdk.AssetHbd.String(), sdk.AssetHive.String()}
 
-// isValidAsset checks if a given token string is one of the supported assets.
+// isValidAsset checks if a given token string is one of the native assets.
 func isValidAsset(token string) bool {
 	for _, a := range validAssets {
 		if token == a {
@@ -53,6 +54,12 @@ func isValidAsset(token string) bool {
 		}
 	}
 	return false
+}
+
+// isIntentAsset reports whether a transfer.allow intent token is one this
+// contract reads: a native asset or a "token:<contractId>" asset.
+func isIntentAsset(token string) bool {
+	return isValidAsset(token) || isTokenAsset(token)
 }
 
 // getAllTransferAllows scans the provided intents and returns all valid
@@ -68,7 +75,7 @@ func getAllTransferAllows() []TransferAllow {
 	for _, intent := range currentIntents() {
 		if intent.Type == "transfer.allow" {
 			token := intent.Args["token"]
-			if !isValidAsset(token) {
+			if !isIntentAsset(token) {
 				continue
 			}
 			if seen[token] {
